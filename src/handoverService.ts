@@ -124,6 +124,15 @@ export async function generateHandover(
   const referencedIds = new Set<string>();
   let droppedUngroundedCount = 0;
 
+  // Build deterministic shift-window lookup per sourceId for state consistency verification
+  const sourceWindowMap = new Map<string, "THIS_SHIFT" | "PRIOR_NIGHT" | "UNKNOWN">();
+  for (const normEvent of preprocessed.includedEvents) {
+    sourceWindowMap.set(normEvent.sourceId, normEvent.window);
+  }
+  for (const chunk of preprocessed.proseChunks) {
+    sourceWindowMap.set(chunk.id, chunk.window);
+  }
+
   for (const rawItem of llmResult.draft.items) {
     const validRefs: string[] = [];
     const seenInItem = new Set<string>();
@@ -143,10 +152,26 @@ export async function generateHandover(
       referencedIds.add(ref);
     }
 
+    // Deterministic temporal state guardrail: enforce shift-window invariants against source timestamps
+    const refWindows = validRefs.map((r) => sourceWindowMap.get(r) ?? "UNKNOWN");
+    const allPriorNight = refWindows.every((w) => w === "PRIOR_NIGHT");
+    const allThisShift = refWindows.every((w) => w === "THIS_SHIFT");
+
+    let reconciledState: ItemState = rawItem.state;
+    if (allPriorNight) {
+      if (reconciledState === "newly_resolved") {
+        reconciledState = "resolved_earlier";
+      } else if (reconciledState === "new_tonight") {
+        reconciledState = "still_open";
+      }
+    } else if (allThisShift && reconciledState === "newly_resolved") {
+      reconciledState = "new_tonight";
+    }
+
     groundedItems.push({
       text: rawItem.text,
       priority: rawItem.priority,
-      state: rawItem.state,
+      state: reconciledState,
       refs: validRefs,
     });
   }

@@ -62,6 +62,7 @@ export interface NormalizedEvent {
   sourceId: string;
   timestampMs: number;
   window: "THIS_SHIFT" | "PRIOR_NIGHT";
+  hasPostMidnightRelativeDate: boolean;
 }
 
 export interface ProseChunk {

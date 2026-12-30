@@ -304,6 +304,24 @@ export function chunkProseText(
   return { chunks, excludedFutureCount };
 }
 
+const POST_MIDNIGHT_RELATIVE_RE =
+  /\b(tomorrow|tonight|yesterday)\b|明天|昨晚|今晚/i;
+
+function getLocalHourFromTimestamp(
+  timestamp: string,
+  timestampMs: number,
+  hotelTimezone: string,
+): number {
+  // Prefer the explicit hour in the event's own ISO-8601 timestamp if present
+  const m = /T(\d{2}):\d{2}:\d{2}/.exec(timestamp);
+  if (m) return Number(m[1]);
+  const offsetMin = parseOffsetMinutes(hotelTimezone);
+  if (offsetMin !== null) {
+    return new Date(timestampMs + offsetMin * 60_000).getUTCHours();
+  }
+  return getIanaParts(timestampMs, hotelTimezone).hour;
+}
+
 export function preprocessHandoverInput(
   request: HandoverRequest,
 ): PreprocessedInput {
@@ -354,11 +372,22 @@ export function preprocessHandoverInput(
     const window: "THIS_SHIFT" | "PRIOR_NIGHT" =
       entry.timestampMs > shiftStartMs ? "THIS_SHIFT" : "PRIOR_NIGHT";
 
+    const localHour = getLocalHourFromTimestamp(
+      entry.event.timestamp,
+      entry.timestampMs,
+      hotel.timezone,
+    );
+    const hasPostMidnightRelativeDate =
+      localHour >= 0 &&
+      localHour < 7 &&
+      POST_MIDNIGHT_RELATIVE_RE.test(entry.event.description);
+
     includedEvents.push({
       event: entry.event,
       sourceId: entry.sourceId,
       timestampMs: entry.timestampMs,
       window,
+      hasPostMidnightRelativeDate,
     });
 
     sourceMap.set(entry.sourceId, {

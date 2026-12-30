@@ -428,4 +428,64 @@ describe("Grounding Guard, Coverage Guard, Action-First Sorting & Failure Handli
     expect(res.status).toBe(200);
     expect(res.body.sources.evt_xss.text).toBe(xssText);
   });
+
+  it("deterministically corrects shift-window state mismatches (newly_resolved -> resolved_earlier / new_tonight)", async () => {
+    const mockGen: GenerateDraftFn = async () => ({
+      draft: {
+        items: [
+          {
+            // Both evt_0008 (27 May) and evt_0013 (29 May 00:10) are PRIOR_NIGHT for morningDate=2026-05-30
+            text: "2nd floor corridor leak near room 215 was repaired.",
+            priority: "fyi",
+            state: "newly_resolved",
+            refs: ["evt_0008", "evt_0013"],
+          },
+          {
+            // evt_0025 (30 May 04:10) is THIS_SHIFT only — cannot be newly_resolved from a prior night
+            text: "Room 230 prepaid rate waives deposit; do not charge.",
+            priority: "fyi",
+            state: "newly_resolved",
+            refs: ["evt_0025"],
+          },
+        ],
+        warnings: [],
+      },
+      model: "mock-model",
+      latencyMs: 5,
+      retryCount: 0,
+      fallbackModelUsed: false,
+    });
+
+    const app = createApp({ generateDraft: mockGen });
+    const res = await request(app)
+      .post("/handover")
+      .send({
+        hotel: { id: "lumen-sg", name: "Lumen", timezone: "+08:00" },
+        events: [
+          sampleEventsFile.events.find((e) => e.id === "evt_0008")!,
+          sampleEventsFile.events.find((e) => e.id === "evt_0013")!,
+          sampleEventsFile.events.find((e) => e.id === "evt_0025")!,
+        ],
+        proseText: "",
+        morningDate: "2026-05-30",
+      });
+
+    expect(res.status).toBe(200);
+    const leakItem = res.body.items.find((i: { refs: string[] }) =>
+      i.refs.includes("evt_0013"),
+    );
+    const prepaidItem = res.body.items.find((i: { refs: string[] }) =>
+      i.refs.includes("evt_0025"),
+    );
+    expect(leakItem.state).toBe("resolved_earlier");
+    expect(prepaidItem.state).toBe("new_tonight");
+  });
+
+  it("flags post-midnight relative-date entries deterministically without hard-coding rooms", () => {
+    const prep = preprocessHandoverInput(buildSamplePayload("2026-05-30"));
+    const evt14 = prep.includedEvents.find((e) => e.sourceId === "evt_0014");
+    const evt24 = prep.includedEvents.find((e) => e.sourceId === "evt_0024");
+    expect(evt14?.hasPostMidnightRelativeDate).toBe(true);
+    expect(evt24?.hasPostMidnightRelativeDate).toBe(false);
+  });
 });
