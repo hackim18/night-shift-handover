@@ -81,11 +81,19 @@ export async function generateHandover(
 
   // Stage A: Deterministic preprocessing, cutoff 07:00, window tagging, prose chunking
   const preprocessed = preprocessHandoverInput(request);
+  const substantiveProse = preprocessed.proseChunks.filter((c) =>
+    isSubstantiveProseChunk(c.text),
+  );
 
-  // Short-circuit 2: Input supplied, but everything falls after the 07:00 cutoff
+  // Short-circuit 2: Input supplied, but no eligible events or operational prose remain on or before cutoff
+  const onlyExcludedOrPreambleProse =
+    preprocessed.proseChunks.length === 0 ||
+    (preprocessed.excludedFutureProseCount > 0 &&
+      substantiveProse.length === 0);
+
   if (
     preprocessed.includedEvents.length === 0 &&
-    preprocessed.proseChunks.length === 0
+    onlyExcludedOrPreambleProse
   ) {
     return {
       response: {
@@ -181,9 +189,6 @@ export async function generateHandover(
   }
 
   // Coverage Guard Layer 2: Detect completely unreferenced substantive prose log
-  const substantiveProse = preprocessed.proseChunks.filter((c) =>
-    isSubstantiveProseChunk(c.text),
-  );
   const anyProseReferenced = [...referencedIds].some((id) =>
     id.startsWith("prose-"),
   );
